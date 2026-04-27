@@ -1,0 +1,8 @@
+services:
+  reminder:
+    build: .
+    container_name: reminder_system
+    volumes:
+      - .:/app
+    env_file:
+      - .env.prod

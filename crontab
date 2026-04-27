@@ -1,0 +1,27 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+0 9 * * * python /app/reminder.py >> /var/log/cron.log 2>&1
+
+# Install cron
+RUN apt-get update && apt-get install -y cron
+
+# Copy cron job
+COPY crontab /etc/cron.d/reminder-cron
+
+# Give permission
+RUN chmod 0644 /etc/cron.d/reminder-cron
+
+# Apply cron job
+RUN crontab /etc/cron.d/reminder-cron
+
+# Create log file
+RUN touch /var/log/cron.log
+
+CMD ["cron", "-f"]
