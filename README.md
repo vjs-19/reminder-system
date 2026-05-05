@@ -288,3 +288,7 @@ This system ensures:
 ---
 
 👉 Ready for deployment in office environment
+<<<<<<< HEAD
+=======
+
+>>>>>>> ed02f5b (Updated reminder system - fixed date handling and email logic)

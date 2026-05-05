@@ -1,94 +1,130 @@
 import pandas as pd
-from datetime import datetime, timedelta
 import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 import os
+from datetime import datetime, timedelta
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
-# File path (inside Docker)
+# ==============================
+# CONFIG
+# ==============================
+
 FILE_PATH = "/app/activities.ods"
 
-# SMTP config (from environment)
-SMTP_SERVER = os.getenv("SMTP_SERVER")
-SMTP_PORT = int(os.getenv("SMTP_PORT", 587))
-SMTP_USER = os.getenv("SMTP_USER")
-SMTP_PASS = os.getenv("SMTP_PASS")
-SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+SMTP_SERVER = os.getenv("SMTP_SERVER", "mailhog")
+SMTP_PORT = int(os.getenv("SMTP_PORT", 1025))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
+FROM_EMAIL = os.getenv("FROM_EMAIL", "noreply@test.com")
 
+# ==============================
+# DATE PARSER (handles Excel + text)
+# ==============================
 
-def send_email(to_list, cc_email, subject, body):
-    msg = MIMEMultipart()
-    msg["From"] = SMTP_USER if SMTP_USER else "noreply@local"
-    msg["To"] = ", ".join(to_list)
-    msg["Cc"] = cc_email
-    msg["Subject"] = subject
+def parse_excel_date(value):
+    if pd.isna(value):
+        return None
 
-    msg.attach(MIMEText(body, "plain"))
-
-    recipients = to_list + [cc_email]
+    # If already datetime
+    if isinstance(value, (datetime, pd.Timestamp)):
+        return value.date()
 
     try:
-        # Handle SSL vs TLS
-        if SMTP_PORT == 465:
-            server = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT)
-        else:
-            server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
-            if SMTP_USE_TLS:
-                server.starttls()
+        # If string like 2026-05-01
+        return pd.to_datetime(value).date()
+    except:
+        try:
+            # If Excel number like 46143
+            return pd.to_datetime(float(value), unit='D', origin='1899-12-30').date()
+        except:
+            return None
 
-        # Login (if required)
-        if SMTP_USER and SMTP_PASS:
+# ==============================
+# EMAIL FUNCTION
+# ==============================
+
+def send_email(to_list, cc, subject, body):
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = FROM_EMAIL
+        msg["To"] = ", ".join(to_list)
+        msg["Cc"] = cc if cc else ""
+        msg["Subject"] = subject
+
+        msg.attach(MIMEText(body, "plain"))
+
+        recipients = to_list + ([cc] if cc else [])
+
+        server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
+
+        if SMTP_USER:
+            server.starttls()
             server.login(SMTP_USER, SMTP_PASS)
 
-        server.sendmail(msg["From"], recipients, msg.as_string())
+        server.sendmail(FROM_EMAIL, recipients, msg.as_string())
         server.quit()
 
-        print(f"✅ Mail sent: {subject}")
+        print(f"📧 Mail sent: {subject}")
+        return True
 
     except Exception as e:
         print(f"❌ Mail failed: {e}")
+        return False
 
+# ==============================
+# MAIN
+# ==============================
 
-# Load Excel
-df = pd.read_excel(FILE_PATH, engine="odf")
-df.columns = df.columns.str.strip()
+def main():
+    today = datetime.today().date()
+    tomorrow = today + timedelta(days=1)
 
-today = datetime.today().date()
-tomorrow = today + timedelta(days=1)
+    print(f"📅 Today: {today}")
 
-for index, row in df.iterrows():
-    try:
-        activity = str(row["Activity Name"]).strip()
+    df = pd.read_excel(FILE_PATH, engine="odf")
+    df.columns = df.columns.str.strip()
 
-        activity_date = pd.to_datetime(row["Activity Date"], errors="coerce")
-        start_date = pd.to_datetime(row["Start Date"], errors="coerce")
-        end_date = pd.to_datetime(row["End Date"], errors="coerce")
+    # Ensure columns exist
+    if "Status" not in df.columns:
+        df["Status"] = ""
 
-        # Skip invalid rows
-        if pd.isna(activity_date) or pd.isna(start_date) or pd.isna(end_date):
-            print(f"⚠ Skipping invalid row: {activity}")
-            continue
+    if "Last Reminder Sent" not in df.columns:
+        df["Last Reminder Sent"] = ""
 
-        activity_date = activity_date.date()
-        start_date = start_date.date()
-        end_date = end_date.date()
+    # Convert tracking column safely
+    df["Last Reminder Sent"] = df["Last Reminder Sent"].astype(str)
 
-        primary = str(row["Primary Email"]).strip()
-        secondary = str(row["Secondary Email"]).strip()
-        reviewer = str(row["Reviewer Email"]).strip()
+    for i, row in df.iterrows():
+        try:
+            activity = str(row["Activity Name"]).strip()
 
-        recipients = [primary, secondary]
+            activity_date = parse_excel_date(row["Activity Date"])
+            start_date = parse_excel_date(row["Start Date"])
+            end_date = parse_excel_date(row["End Date"])
 
-        last_sent = str(row.get("Last Reminder Sent", "")).strip()
+            primary = str(row["Primary Email"]).strip()
+            secondary = str(row["Secondary Email"]).strip()
+            reviewer = str(row["Reviewer Email"]).strip()
 
-        # Prevent duplicate mail
-        if last_sent == str(today):
-            continue
+            last_sent = str(row["Last Reminder Sent"]).strip()
 
-        # 1️⃣ Tomorrow Reminder
-        if activity_date == tomorrow:
-            subject = f"🔔 Reminder: {activity} tomorrow"
-            body = f"""Dear Team,
+            recipients = [primary, secondary]
+
+            print(f"🔍 Checking: {activity} | {activity_date}")
+
+            # جلوگیری duplicate mail
+            if last_sent == today.strftime("%Y-%m-%d"):
+                print("⏭ Already sent today")
+                continue
+
+            email_sent = False
+
+            # =========================
+            # TOMORROW
+            # =========================
+            if activity_date == tomorrow:
+                subject = f"[Reminder] {activity} is tomorrow"
+                body = f"""Dear Team,
 
 This is a reminder that the following activity is scheduled for tomorrow.
 
@@ -96,18 +132,19 @@ Activity: {activity}
 Date: {activity_date}
 Responsible: {primary}, {secondary}
 
-Please be prepared.
+Please ensure necessary preparations are completed.
 
 Regards,
 Automation System
 """
-            send_email(recipients, reviewer, subject, body)
-            df.at[index, "Last Reminder Sent"] = str(today)
+                email_sent = send_email(recipients, reviewer, subject, body)
 
-        # 2️⃣ Today Reminder
-        elif activity_date == today:
-            subject = f"🚨 {activity} is today"
-            body = f"""Dear Team,
+            # =========================
+            # TODAY
+            # =========================
+            elif activity_date == today:
+                subject = f"[Reminder] {activity} is today"
+                body = f"""Dear Team,
 
 This is to inform you that the following activity is scheduled for today.
 
@@ -120,32 +157,60 @@ Please take necessary action.
 Regards,
 Automation System
 """
-            send_email(recipients, reviewer, subject, body)
-            df.at[index, "Last Reminder Sent"] = str(today)
+                email_sent = send_email(recipients, reviewer, subject, body)
 
-        # 3️⃣ Ongoing Reminder
-        elif start_date <= today <= end_date:
-            subject = f"📌 Ongoing: {activity}"
-            body = f"""Dear Team,
+            # =========================
+            # ONGOING
+            # =========================
+            elif start_date and end_date and start_date <= today <= end_date:
+                subject = f"[Ongoing] {activity}"
+                body = f"""Dear Team,
 
-The following activity is currently ongoing.
+The following activity is currently in progress.
 
 Activity: {activity}
 Start Date: {start_date}
 End Date: {end_date}
+Responsible: {primary}, {secondary}
 
-Please ensure progress is on track.
+Kindly ensure timely completion.
 
 Regards,
 Automation System
 """
-            send_email(recipients, reviewer, subject, body)
-            df.at[index, "Last Reminder Sent"] = str(today)
+                email_sent = send_email(recipients, reviewer, subject, body)
 
-    except Exception as row_error:
-        print(f"❌ Row error: {row_error}")
+            else:
+                print("❌ No condition matched")
 
-# Save updates
-df.to_excel(FILE_PATH, engine="odf", index=False)
+            # =========================
+            # UPDATE STATUS
+            # =========================
+            if email_sent:
+                df.at[i, "Last Reminder Sent"] = today.strftime("%Y-%m-%d")
+                df.at[i, "Status"] = "Sent"
 
-print("✅ Reminder check completed.")
+        except Exception as e:
+            print(f"❌ Row error: {e}")
+
+    # ==============================
+    # SAFE SAVE (NO CORRUPTION)
+    # ==============================
+
+    # Convert dates to string (prevents Excel breaking)
+    for col in ["Activity Date", "Start Date", "End Date"]:
+        df[col] = df[col].apply(lambda x: x.strftime("%Y-%m-%d") if pd.notna(x) else "")
+
+    df["Last Reminder Sent"] = df["Last Reminder Sent"].astype(str)
+
+    df.to_excel(FILE_PATH, engine="odf", index=False)
+
+    print("✅ Reminder check completed.")
+
+
+# ==============================
+# RUN
+# ==============================
+
+if __name__ == "__main__":
+    main()
