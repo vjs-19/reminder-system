@@ -8,7 +8,6 @@ A Docker-based automated reminder system that reads activities from a LibreOffic
 
 Supports:
 
-* 🧪 Development mode using MailHog (email testing)
 * 🚀 Production mode using real SMTP (Outlook, Gmail, or company mail server)
 
 ---
@@ -63,50 +62,6 @@ Last Reminder Sent
 * No extra spaces in column names
 * Do not rename columns
 * Keep file closed while system is running
-
----
-
-# 🧪 Development Setup (MailHog)
-
-Used for testing emails locally.
-
-## Step 1: Configure `.env.dev`
-
-```
-SMTP_SERVER=mailhog
-SMTP_PORT=1025
-SMTP_USE_TLS=false
-SMTP_USER=
-SMTP_PASS=
-```
-
----
-
-## Step 2: Run the system
-
-```
-docker compose -f docker-compose.dev.yml up --build -d
-```
-
----
-
-## Step 3: Open Mail Interface
-
-Open in browser:
-
-```
-http://localhost:8025
-```
-
-You will see all test emails here.
-
----
-
-## Step 4: Manual Test
-
-```
-docker exec -it reminder_system python /app/reminder.py
-```
 
 ---
 
@@ -195,8 +150,7 @@ The column **Last Reminder Sent** ensures:
 
 ## ❌ No emails received
 
-* Check MailHog UI (dev mode)
-* Verify SMTP settings (prod)
+* Verify SMTP settings
 * Ensure conditions match (today/tomorrow dates)
 
 ---
